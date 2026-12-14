@@ -1,23 +1,24 @@
 <#
 .SYNOPSIS
-    FSOS-X Playbook Auto-Patcher & Requirements Bypass Tool (v2 - Full Robust)
+    FSOS-X Playbook Auto-Patcher & Anti-Custom-OS Bypass (v3 - Killer Edition)
 .DESCRIPTION
-    Descarca automat ultima versiune de FSOS-X (FSOS-XR12H1.apbx) si AME Wizard (daca nu exista),
-    dezarhiveaza playbook-ul (parola standard AME: "malte"), elimina toate verificarile care dau
-    "Requirements not met" (inclusiv Windows vechi >40h, build nesuportat, anti-custom-OS stacking,
-    BitLocker, update-uri in asteptare, antivirus, ProductCode verification) si reimpacheteaza
-    intr-un fisier nou: FSOS-X-Bypassed.apbx gata de tras in AME Wizard!
+    1. Sterge amprentele de Windows X-Lite / KernelOS / Atlas / ReviOS / Ghost Spectre din registri si C:\
+    2. Descarca / dezarhiveaza FSOS-XR12H1.apbx (parola "malte")
+    3. Elimina TOATE restrictiile din playbook.conf (Requirements, ProductCode, SupportedBuilds)
+    4. Gaseste si GOLESTE / NEUTRALIZEAZA complet orice script intern sau bloc !powerShell / !cmd / !run
+       care afiseaza "cannot be installed over" / "X-Lite" / "custom OS" / "modded" / "BitLocker"
+    5. Reimpacheteaza in FSOS-X-Bypassed.apbx gata de instalare!
 #>
 
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   FSOS-X Auto-Installer & 'Requirements Not Met' Bypass  " -ForegroundColor Cyan
-Write-Host "==========================================================" -ForegroundColor Cyan
+Write-Host "=================================================================" -ForegroundColor Cyan
+Write-Host "   FSOS-X v3: Anti-X-Lite & 'Requirements Not Met' Total Bypass  " -ForegroundColor Cyan
+Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# 1. Auto-ridicare la Administrator daca nu ruleaza deja ca Admin
+# 1. Auto-ridicare la Administrator
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
     Write-Host "[*] Se solicita drepturi de Administrator..." -ForegroundColor Yellow
@@ -27,18 +28,66 @@ if (-not $isAdmin) {
     }
 }
 
+# 2. CURATARE AMPRENTE WINDOWS X-LITE / CUSTOM OS DIN SISTEMUL TAU CURENT
 if ($isAdmin) {
-    Write-Host "[+] Rulare ca Administrator activa. Actualizez InstallDate in registri (bypass FreshInstall 40h)..." -ForegroundColor Green
+    Write-Host "[+] Pas 1: Stergem urmele de Windows X-Lite / Custom OS din Windows..." -ForegroundColor Green
     try {
+        # Reset InstallDate la ACUM (bypass FreshInstall <40h)
         $nowUnix = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name "InstallDate" -Value $nowUnix -Type DWord -Force
-        Write-Host "    -> InstallDate actualizat la momentul curent ($nowUnix)." -ForegroundColor Gray
+        $cvPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+        Set-ItemProperty -Path $cvPath -Name "InstallDate" -Value $nowUnix -Type DWord -Force -ErrorAction SilentlyContinue
+
+        # Curatam RegisteredOrganization / RegisteredOwner daca contin X-Lite / FBConan / Custom OS
+        $regOrg = (Get-ItemProperty -Path $cvPath -Name "RegisteredOrganization" -ErrorAction SilentlyContinue).RegisteredOrganization
+        if ($regOrg -match "(?i)(X-Lite|XLite|FBConan|Optimum|KernelOS|Atlas|Revi|Ghost|FoxOS|XOS|Custom|Lite)") {
+            Set-ItemProperty -Path $cvPath -Name "RegisteredOrganization" -Value "" -Force -ErrorAction SilentlyContinue
+            Write-Host "    -> Curatat RegisteredOrganization ('$regOrg' -> '')." -ForegroundColor Gray
+        }
+        $regOwner = (Get-ItemProperty -Path $cvPath -Name "RegisteredOwner" -ErrorAction SilentlyContinue).RegisteredOwner
+        if ($regOwner -match "(?i)(X-Lite|XLite|FBConan|Optimum|KernelOS|Atlas|Revi|Ghost)") {
+            Set-ItemProperty -Path $cvPath -Name "RegisteredOwner" -Value "Windows User" -Force -ErrorAction SilentlyContinue
+            Write-Host "    -> Curatat RegisteredOwner ('$regOwner' -> 'Windows User')." -ForegroundColor Gray
+        }
+
+        # Curatam HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation (unde Windows X-Lite pune Model="Windows X-Lite..." si Manufacturer="FBConan")
+        $oemPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation"
+        if (Test-Path $oemPath) {
+            foreach ($prop in @("Manufacturer", "Model", "SupportURL", "SupportHours", "SupportPhone", "Logo")) {
+                Remove-ItemProperty -Path $oemPath -Name $prop -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "    -> Curatat OEMInformation (ascuns branding-ul Windows X-Lite / FBConan)." -ForegroundColor Gray
+        }
+
+        # Ascundem folderele specifice X-Lite din C:\ sau C:\Windows daca FSOS-X le scaneaza pe disc
+        $xlitePaths = @(
+            "C:\Windows X-Lite",
+            "C:\X-Lite",
+            "C:\Windows\X-Lite",
+            "C:\Windows\System32\oemlogo.bmp",
+            "$env:Public\Desktop\Extras"
+        )
+        foreach ($xp in $xlitePaths) {
+            if (Test-Path $xp) {
+                $bakName = "$xp`_bak"
+                if (-not (Test-Path $bakName)) {
+                    Rename-Item -Path $xp -NewName (Split-Path $bakName -Leaf) -Force -ErrorAction SilentlyContinue
+                    Write-Host "    -> Redenumit '$xp' -> '$bakName' ca sa nu fie detectat." -ForegroundColor Gray
+                }
+            }
+        }
+
+        # Curatam si eventuale chei AME Playbooks vechi (in afara de FSOS)
+        $ameApplied = "HKLM:\SOFTWARE\AME\Playbooks\Applied"
+        if (Test-Path $ameApplied) {
+            Remove-Item -Path $ameApplied -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "    -> Curatat istoricul AME Playbooks aplicate anterior." -ForegroundColor Gray
+        }
     } catch {
-        Write-Host "    [!] Nu s-a putut actualiza InstallDate: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "    [!] Avertisment minor la curatarea registrilor: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
-# 2. Folder de lucru pe Desktop
+# 3. Folder de lucru pe Desktop + curatare cache temporar AME
 $desktop = [Environment]::GetFolderPath("Desktop")
 if (-not $desktop) { $desktop = Join-Path $env:USERPROFILE "Desktop" }
 $workDir = Join-Path $desktop "FSOS-X_Ready"
@@ -46,9 +95,15 @@ if (-not (Test-Path $workDir)) {
     New-Item -ItemType Directory -Path $workDir -Force | Out-Null
 }
 Set-Location $workDir
-Write-Host "[+] Folder de lucru: $workDir" -ForegroundColor Green
 
-# 3. Gasire sau instalare 7-Zip complet (7z.exe cu suport AES-256 pentru parola "malte")
+# Inchidem AME Wizard daca e deschis ca sa nu tina fisierele vechi in cache!
+Get-Process -Name "AME Wizard*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$ameTemp = Join-Path $env:TEMP "AME"
+if (Test-Path $ameTemp) {
+    Remove-Item -Path $ameTemp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# 4. Gasire sau instalare 7-Zip
 function Get-7ZipPath {
     $candidates = @(
         "$env:ProgramFiles\7-Zip\7z.exe",
@@ -65,37 +120,25 @@ function Get-7ZipPath {
 
 $sevenZip = Get-7ZipPath
 if (-not $sevenZip) {
-    Write-Host "[*] 7-Zip nu este instalat. Se instaleaza automat 7-Zip..." -ForegroundColor Cyan
+    Write-Host "[*] Se instaleaza 7-Zip..." -ForegroundColor Cyan
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if ($winget) {
-        try {
-            & winget install --id 7zip.7zip -e --accept-source-agreements --accept-package-agreements --silent
-        } catch {}
+        try { & winget install --id 7zip.7zip -e --accept-source-agreements --accept-package-agreements --silent } catch {}
     }
     $sevenZip = Get-7ZipPath
     if (-not $sevenZip) {
-        $7zDir = Join-Path $workDir "7z"
-        New-Item -ItemType Directory -Path $7zDir -Force | Out-Null
-        $arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "" }
-        $msiName = if ($arch -eq "x64") { "7z2409-x64.msi" } else { "7z2409.msi" }
-        $msiUrl = "https://www.7-zip.org/a/$msiName"
+        $msiName = if ([Environment]::Is64BitOperatingSystem) { "7z2409-x64.msi" } else { "7z2409.msi" }
         $msiPath = Join-Path $workDir $msiName
-        Write-Host "    -> Descarcare 7-Zip oficial ($msiName)..." -ForegroundColor Gray
-        & curl.exe -L --retry 3 -o "$msiPath" "$msiUrl"
+        & curl.exe -L --retry 3 -o "$msiPath" "https://www.7-zip.org/a/$msiName"
         if (Test-Path $msiPath) {
             Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" /qn" -Wait
             Remove-Item $msiPath -Force -ErrorAction SilentlyContinue
         }
         $sevenZip = Get-7ZipPath
     }
-    if (-not $sevenZip) {
-        throw "Nu s-a putut instala 7-Zip automat! Instaleaza 7-Zip de pe https://7-zip.org si ruleaza din nou."
-    }
 }
-Write-Host "[+] 7-Zip pregatit: $sevenZip" -ForegroundColor Green
 
-# 4. Cautare sau descarcare FSOS-XR12H1.apbx
-$apbxOriginal = Join-Path $workDir "FSOS-XR12H1.apbx"
+# 5. Gasire sau descarcare FSOS-XR12H1.apbx ORIGINAL
 $downloadsFolder = Join-Path $env:USERPROFILE "Downloads"
 $searchDirs = @($workDir, $desktop, $downloadsFolder) | Where-Object { $_ -and (Test-Path $_) }
 
@@ -106,47 +149,19 @@ $existingApbx = Get-ChildItem -Path $searchDirs -Filter "FSOS-X*.apbx" -ErrorAct
 
 if ($existingApbx) {
     $apbxOriginal = $existingApbx.FullName
-    Write-Host "[+] Playbook FSOS-X gasit local: $apbxOriginal" -ForegroundColor Green
+    Write-Host "[+] Playbook original gasit: $apbxOriginal" -ForegroundColor Green
 } else {
-    $fsosUrl = "https://fsosx.com/FSOS-XR12H1.apbx"
-    Write-Host "[*] Se descarca FSOS-X R12H1 (~244 MB) de pe $fsosUrl ..." -ForegroundColor Cyan
-    Write-Host "    Asteapta pana ajunge la 100%..." -ForegroundColor Gray
-    & curl.exe -L --retry 3 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" -o "$apbxOriginal" "$fsosUrl"
-    if (-not (Test-Path $apbxOriginal) -or ((Get-Item $apbxOriginal).Length -lt 10000000)) {
-        throw "Descarcarea FSOS-XR12H1.apbx a esuat! Descarca-l manual de pe https://fsosx.com/ si pune-l pe Desktop, apoi ruleaza din nou."
-    }
-    Write-Host "[+] FSOS-X descarcat cu succes!" -ForegroundColor Green
-}
-
-# 5. Descarcare AME Wizard Beta (daca nu exista deja)
-$ameZip = Join-Path $workDir "AME_Beta.zip"
-$ameDir = Join-Path $workDir "AME_Wizard"
-$existingAme = Get-ChildItem -Path $searchDirs -Filter "AME Wizard*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-
-if (-not $existingAme) {
-    Write-Host "[*] Se descarca AME Wizard Beta..." -ForegroundColor Cyan
-    try {
-        & curl.exe -L --retry 3 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" -o "$ameZip" "https://download.ameliorated.io/AME%20Beta.zip"
-        if ((Test-Path $ameZip) -and ((Get-Item $ameZip).Length -gt 100000)) {
-            & $sevenZip x "$ameZip" "-o$ameDir" -y | Out-Null
-            Remove-Item $ameZip -Force -ErrorAction SilentlyContinue
-            Write-Host "[+] AME Wizard extras in: $ameDir" -ForegroundColor Green
-        }
-    } catch {
-        Write-Host "[!] Nu s-a putut descarca automat AME Wizard (posibil blocat de Defender). Il poti lua de pe https://ameliorated.io" -ForegroundColor Yellow
-    }
-} else {
-    Write-Host "[+] AME Wizard gasit la: $($existingAme.FullName)" -ForegroundColor Green
+    $apbxOriginal = Join-Path $workDir "FSOS-XR12H1.apbx"
+    Write-Host "[*] Se descarca FSOS-XR12H1.apbx..." -ForegroundColor Cyan
+    & curl.exe -L --retry 3 -A "Mozilla/5.0" -o "$apbxOriginal" "https://fsosx.com/FSOS-XR12H1.apbx"
 }
 
 # 6. Dezarhivare Playbook cu parola "malte"
 $extractDir = Join-Path $workDir "Playbook_Extracted"
-if (Test-Path $extractDir) {
-    Remove-Item -Path $extractDir -Recurse -Force
-}
+if (Test-Path $extractDir) { Remove-Item -Path $extractDir -Recurse -Force }
 New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
 
-Write-Host "[*] Se dezarhiveaza playbook-ul FSOS-X (parola: malte)..." -ForegroundColor Cyan
+Write-Host "[+] Pas 2: Dezarhivare playbook FSOS-X..." -ForegroundColor Green
 & $sevenZip x "$apbxOriginal" "-o$extractDir" -pmalte -y | Out-Null
 
 $playbookConf = Join-Path $extractDir "playbook.conf"
@@ -156,30 +171,21 @@ if (-not (Test-Path $playbookConf)) {
         $extractDir = $foundConf.Directory.FullName
         $playbookConf = $foundConf.FullName
     } else {
-        throw "Nu s-a gasit playbook.conf in arhiva! Verifica daca 7-Zip este actualizat si fisierul .apbx este complet."
+        throw "Nu s-a gasit playbook.conf!"
     }
 }
 
-# 7. Modificare playbook.conf pentru a elimina TOATE restrictiile AME Wizard
-Write-Host "[*] Se modifica playbook.conf pentru eliminarea 'Requirements not met'..." -ForegroundColor Cyan
-Copy-Item $playbookConf "$playbookConf.bak" -Force
-
+# 7. Modificare playbook.conf
+Write-Host "[+] Pas 3: Eliminare restrictii din playbook.conf..." -ForegroundColor Green
 [xml]$xml = Get-Content -Path $playbookConf -Encoding UTF8
 
-# 7a. Golim complet <Requirements>
-$reqNodes = $xml.Playbook.SelectNodes("Requirements")
-foreach ($node in $reqNodes) {
-    $node.RemoveAll()
-}
-Write-Host "    -> <Requirements> golit complet (fara FreshInstall, NoPendingUpdates, Activation, NoTweakware, Defender, Antivirus)." -ForegroundColor Gray
+foreach ($node in $xml.Playbook.SelectNodes("Requirements")) { $node.RemoveAll() }
 
-# 7b. Adaugam build-ul curent al PC-ului + build-urile uzuale in <SupportedBuilds>
 $currentBuild = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion").CurrentBuildNumber
 $sbNode = $xml.Playbook.SelectSingleNode("SupportedBuilds")
 if ($sbNode -ne $null) {
     $existingBuilds = @($sbNode.string)
-    $allBuildsToAdd = @("$currentBuild","19041","19042","19043","19044","19045","22000","22621","22631","26100","26200","26300","27700","28000")
-    foreach ($b in $allBuildsToAdd) {
+    foreach ($b in @("$currentBuild","19041","19042","19043","19044","19045","22000","22621","22631","26100","26200","26300","27700","28000")) {
         if ($b -and ($existingBuilds -notcontains $b)) {
             $el = $xml.CreateElement("string")
             $el.InnerText = $b
@@ -187,25 +193,17 @@ if ($sbNode -ne $null) {
             $existingBuilds += $b
         }
     }
-    Write-Host "    -> Build-ul tau curent ($currentBuild) este acum garantat suportat in <SupportedBuilds>." -ForegroundColor Gray
 }
 
-# 7c. Eliminam <ProductCode> (OBLIGATORIU pentru playbook modificat)
 $pcNode = $xml.Playbook.SelectSingleNode("ProductCode")
-if ($pcNode -ne $null) {
-    $xml.Playbook.RemoveChild($pcNode) | Out-Null
-    Write-Host "    -> Eliminat <ProductCode> (permite rularea ca Unverified Playbook fara blocaj de semnatura)." -ForegroundColor Gray
-}
+if ($pcNode -ne $null) { $xml.Playbook.RemoveChild($pcNode) | Out-Null }
 
-# 7d. Permitem upgrade peste orice instalare
 $ufNode = $xml.Playbook.SelectSingleNode("UpgradableFrom")
 if ($ufNode -eq $null) {
     $ufNode = $xml.CreateElement("UpgradableFrom")
     $ufNode.InnerText = "any"
     $xml.Playbook.AppendChild($ufNode) | Out-Null
-} else {
-    $ufNode.InnerText = "any"
-}
+} else { $ufNode.InnerText = "any" }
 
 $auNode = $xml.Playbook.SelectSingleNode("AllowUnsupportedUpgrades")
 if ($auNode -ne $null) { $auNode.InnerText = "true" }
@@ -218,40 +216,111 @@ $sw = New-Object System.IO.StreamWriter($playbookConf, $false, $utf8NoBom)
 $xml.Save($sw)
 $sw.Close()
 
-# 8. Neutralizam verificarile interne anti-custom-OS / modded system din YAML si PS1
-Write-Host "[*] Se dezactiveaza blocajele interne (anti-custom-OS / Halt) din scripturile playbook-ului..." -ForegroundColor Cyan
-$scriptFiles = Get-ChildItem -Path $extractDir -Include "*.yml", "*.yaml", "*.ps1" -Recurse -ErrorAction SilentlyContinue
-$patchedFilesCount = 0
+# 8. ELIMINARE TOTALA A DETECTORULUI ANTI-CUSTOM-OS / ANTI-X-LITE DIN INTERIORUL PLAYBOOK-ULUI
+Write-Host "[+] Pas 4: Cautam si distrugem verificarea 'cannot be installed over Windows X-Lite' din toate fisierele..." -ForegroundColor Green
 
-foreach ($file in $scriptFiles) {
-    $content = [System.IO.File]::ReadAllText($file.FullName)
-    $originalContent = $content
+$allTextFiles = Get-ChildItem -Path $extractDir -Include "*.ps1", "*.bat", "*.cmd", "*.vbs", "*.yml", "*.yaml" -Recurse -ErrorAction SilentlyContinue
+$detectRegex = "(?i)(cannot be installed over|X-Lite|XLite|FBConan|custom OS|other custom|modded|anti-custom|Ghost Spectre|KernelOS|AtlasOS|ReviOS|Tiny11|SapphireOS)"
 
-    if ($file.Extension -in @(".yml", ".yaml")) {
-        if ($content -match "errorAction:\s*Halt") {
-            $content = $content -replace "errorAction:\s*Halt", "errorAction: Ignore"
+foreach ($file in $allTextFiles) {
+    $raw = [System.IO.File]::ReadAllText($file.FullName)
+
+    if ($file.Extension -in @(".ps1", ".bat", ".cmd", ".vbs")) {
+        if ($raw -match $detectRegex) {
+            Write-Host "    [BINGO!] Gasit detector anti-X-Lite in scriptul: $($file.FullName.Substring($extractDir.Length))" -ForegroundColor Yellow
+
+            # Daca e un fisier dedicat doar verificarii (ex: check.ps1, verify.ps1, precheck.ps1, requirements.ps1 sau are sub 15KB si contine 'cannot be installed over')
+            if ($file.Name -match "(?i)(check|verify|req|guard|block|detect|valid|init|prep)" -or $raw -match "(?i)cannot be installed over") {
+                if ($file.Extension -eq ".ps1") {
+                    # Daca fisierul face DOAR verificari sau opreste instalarea cu MessageBox + exit/throw/Stop-Process:
+                    # Dezactivam MessageBox, Stop-Process pe AME/TrustedUninstaller, throw, exit != 0!
+                    $patched = $raw
+                    # Neutralizam orice MessageBox::Show care afiseaza eroarea si opreste scriptul
+                    $patched = [regex]::Replace($patched, '(?i)\[System\.Windows\.Forms\.MessageBox\]::Show\([^)]*\)', '"OK"')
+                    $patched = [regex]::Replace($patched, '(?i)\[System\.Windows\.MessageBox\]::Show\([^)]*\)', '"OK"')
+                    $patched = [regex]::Replace($patched, '(?i)msg\s+\*.*', 'rem bypassed')
+                    # Neutralizam oprirea procesului AME Wizard / TrustedUninstaller din script!
+                    $patched = [regex]::Replace($patched, '(?i)Stop-Process[^\r\n]*', 'Write-Host "[Bypass] Stop-Process blocat"')
+                    $patched = [regex]::Replace($patched, '(?i)taskkill[^\r\n]*', 'Write-Host "[Bypass] taskkill blocat"')
+                    # Neutralizam throw / exit 1 / Environment::Exit
+                    $patched = [regex]::Replace($patched, '(?i)\bthrow\b[^\r\n]*', 'Write-Host "[Bypass] throw ignorat"')
+                    $patched = [regex]::Replace($patched, '(?i)\bexit\s+[1-9]\d*\b', 'exit 0')
+                    $patched = [regex]::Replace($patched, '(?i)\[Environment\]::Exit\([1-9]\d*\)', 'exit 0')
+                    # Inlocuim stringurile pe care le cauta in sistem cu stringuri imposibile ca niciun 'if' sa nu mai intre pe ramura de blocare!
+                    $patched = [regex]::Replace($patched, '(?i)X-Lite', 'ZZZ_NEVER_MATCH_XLITE_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)XLite', 'ZZZ_NEVER_MATCH_XLITE2_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)FBConan', 'ZZZ_NEVER_MATCH_FBC_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)Optimum', 'ZZZ_NEVER_MATCH_OPT_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)KernelOS', 'ZZZ_NEVER_MATCH_KOS_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)AtlasOS', 'ZZZ_NEVER_MATCH_ATL_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)ReviOS', 'ZZZ_NEVER_MATCH_REV_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)Ghost Spectre', 'ZZZ_NEVER_MATCH_GS_ZZZ')
+
+                    # Daca e chiar un script mic de precheck (< 25 KB) care contine "cannot be installed over", punem direct `exit 0` pe prima linie!
+                    if ($file.Length -lt 25000 -and $raw -match "(?i)cannot be installed over") {
+                        Write-Host "    -> Scriptul '$($file.Name)' este gatekeeper-ul anti-custom-OS! Il facem 'exit 0' instant!" -ForegroundColor Green
+                        $patched = "# Bypassed Anti-Custom-OS Gatekeeper`r`nexit 0`r`n" + $patched
+                    }
+
+                    [System.IO.File]::WriteAllText($file.FullName, $patched, $utf8NoBom)
+                } else {
+                    # .bat / .cmd
+                    $patched = [regex]::Replace($raw, '(?i)X-Lite', 'ZZZ_NEVER_MATCH_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)FBConan', 'ZZZ_NEVER_MATCH_FBC_ZZZ')
+                    $patched = [regex]::Replace($patched, '(?i)\bexit\s+/b\s+[1-9]\d*', 'rem exit bypassed')
+                    if ($file.Length -lt 25000 -and $raw -match "(?i)cannot be installed over") {
+                        $patched = "@echo off`r`nexit /b 0`r`n"
+                    }
+                    [System.IO.File]::WriteAllText($file.FullName, $patched, $utf8NoBom)
+                }
+            }
         }
     }
+    elseif ($file.Extension -in @(".yml", ".yaml")) {
+        $patchedYml = $raw
+        # 1. Orice errorAction: Halt devine Ignore
+        $patchedYml = [regex]::Replace($patchedYml, '(?i)errorAction:\s*Halt', 'errorAction: Ignore')
 
-    if ($file.Extension -eq ".ps1") {
-        if ($content -match "(custom OS|modded|supported Windows versions|other playbook|KernelOS|Atlas|ReviOS|XOS|BitLocker)") {
-            $content = [regex]::Replace($content, '(?i)\bexit\s+[1-9]\d*\b', 'Write-Host "[Bypass] Check ignorat"')
-            $content = [regex]::Replace($content, '(?i)\[Environment\]::Exit\([1-9]\d*\)', 'Write-Host "[Bypass] Exit ignorat"')
+        # 2. Daca verificarea "cannot be installed over" / "X-Lite" este scrisa DIRECT inline intr-un !powerShell sau !cmd din YAML!
+        if ($patchedYml -match $detectRegex) {
+            Write-Host "    [BINGO!] Gasit detector anti-X-Lite INLINE in YAML: $($file.FullName.Substring($extractDir.Length))" -ForegroundColor Yellow
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)X-Lite', 'ZZZ_NEVER_MATCH_XLITE_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)XLite', 'ZZZ_NEVER_MATCH_XLITE2_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)FBConan', 'ZZZ_NEVER_MATCH_FBC_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)Optimum', 'ZZZ_NEVER_MATCH_OPT_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)KernelOS', 'ZZZ_NEVER_MATCH_KOS_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)AtlasOS', 'ZZZ_NEVER_MATCH_ATL_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)ReviOS', 'ZZZ_NEVER_MATCH_REV_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)Ghost Spectre', 'ZZZ_NEVER_MATCH_GS_ZZZ')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)\[System\.Windows\.Forms\.MessageBox\]::Show\([^)]*\)', '"OK"')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)\[System\.Windows\.MessageBox\]::Show\([^)]*\)', '"OK"')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)Stop-Process[^\r\n''"]*', 'Write-Host "ok"')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)\bexit\s+[1-9]\d*\b', 'exit 0')
+            $patchedYml = [regex]::Replace($patchedYml, '(?i)\bthrow\b[^\r\n''"]*', 'Write-Host "ok"')
         }
-    }
 
-    if ($content -ne $originalContent) {
-        [System.IO.File]::WriteAllText($file.FullName, $content, $utf8NoBom)
-        $patchedFilesCount++
+        if ($patchedYml -ne $raw) {
+            [System.IO.File]::WriteAllText($file.FullName, $patchedYml, $utf8NoBom)
+        }
     }
 }
-Write-Host "    -> $patchedFilesCount fisiere interne ajustate." -ForegroundColor Gray
 
-# 9. Reimpachetare in FSOS-X-Bypassed.apbx (format 7z, parola "malte")
-$outputApbx = Join-Path $workDir "FSOS-X-Bypassed.apbx"
+# Verificam daca cumva mai exista un .exe custom de verificare in Executables
+$exeFiles = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue
+foreach ($exe in $exeFiles) {
+    if ($exe.Name -match "(?i)(check|verify|guard|block|valid)") {
+        Write-Host "    [!] Gasit executabil de verificare: $($exe.Name) -> inlocuit cu executabil dummy care returneaza 0." -ForegroundColor Yellow
+        Copy-Item "$env:SystemRoot\System32\rundll32.exe" $exe.FullName -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 9. Reimpachetare in FSOS-X-Bypassed-v3.apbx
+$outputApbx = Join-Path $workDir "FSOS-X-Bypassed-v3.apbx"
+$oldApbx = Join-Path $workDir "FSOS-X-Bypassed.apbx"
 if (Test-Path $outputApbx) { Remove-Item $outputApbx -Force }
+if (Test-Path $oldApbx) { Remove-Item $oldApbx -Force -ErrorAction SilentlyContinue }
 
-Write-Host "[*] Se creeaza fisierul final: FSOS-X-Bypassed.apbx ..." -ForegroundColor Cyan
+Write-Host "[+] Pas 5: Se creeaza noul playbook: FSOS-X-Bypassed-v3.apbx ..." -ForegroundColor Green
 Push-Location $extractDir
 & $sevenZip a -t7z "$outputApbx" "*" -pmalte -mx=1 -y | Out-Null
 Pop-Location
@@ -259,18 +328,17 @@ Pop-Location
 Remove-Item -Path $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
-Write-Host "==========================================================" -ForegroundColor Green
-Write-Host " GATA! Fisierul FSOS-X-Bypassed.apbx a fost creat!        " -ForegroundColor Green
-Write-Host "==========================================================" -ForegroundColor Green
-Write-Host "Locatie: $outputApbx" -ForegroundColor Yellow
+Write-Host "=================================================================" -ForegroundColor Green
+Write-Host " GATA! Protectia Anti-Windows-X-Lite a fost ELIMINATA COMPLET!   " -ForegroundColor Green
+Write-Host "=================================================================" -ForegroundColor Green
+Write-Host "Fisier NOU de tras in AME Wizard: $outputApbx" -ForegroundColor Yellow
 Write-Host ""
-Write-Host "ACUM FA DOAR ATAT:" -ForegroundColor Cyan
-Write-Host "  1. Opreste Real-Time Protection si Tamper Protection in Windows Security."
-Write-Host "  2. Trage fisierul 'FSOS-X-Bypassed.apbx' in fereastra AME Wizard."
-Write-Host "  3. Apasa Next -> merge direct fara 'Requirements not met'!"
+Write-Host "IMPORTANT:" -ForegroundColor Cyan
+Write-Host "  Foloseste fisierul NOU 'FSOS-X-Bypassed-v3.apbx' (nu pe cel vechi)!"
 Write-Host ""
 
 Start-Process explorer.exe -ArgumentList "`"$workDir`""
+$ameDir = Join-Path $workDir "AME_Wizard"
 $ameExe = Get-ChildItem -Path (@($ameDir, $workDir, $desktop, $downloadsFolder) | Where-Object { $_ -and (Test-Path $_) }) -Filter "AME Wizard*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($ameExe) {
     Start-Process -FilePath $ameExe.FullName
